@@ -24,7 +24,7 @@ extern "C" int _close(int fd) {
     return 0;
 }
 
-extern "C" int dup2(int oldfd, int newfd){
+extern "C" int _dup2(int oldfd, int newfd){
     // Find a free file descriptor slot
     if (!is_fd_active(oldfd)) {
         errno = EBADF;
@@ -38,13 +38,11 @@ extern "C" int dup2(int oldfd, int newfd){
         return SYS_FAIL;
     }
 
-    openFiles[newfd].inodeId=openFiles[oldfd].inodeId;
-    openFiles[newfd].flags=openFiles[oldfd].flags;
-    openFiles[newfd].currentOffset=openFiles[oldfd].currentOffset;
+    openFiles[newfd] = openFiles[oldfd];    //use copy assignment operator
 
     return newfd;
 }
-extern "C" int dup(int oldfd){
+extern "C" int _dup(int oldfd){
     int newfd = -1;
     for (int i = 0; i < MAX_FD; ++i) {
         if (openFiles[i].inodeId == INVALID_INODE) {
@@ -58,7 +56,7 @@ extern "C" int dup(int oldfd){
         return SYS_FAIL;
     }
 
-    return dup2(oldfd,newfd);
+    return _dup2(oldfd,newfd);
 }
 
 extern "C" int _write(int fd, const char *buf, int len) { 
@@ -66,7 +64,7 @@ extern "C" int _write(int fd, const char *buf, int len) {
         errno = EINVAL; 
         return SYS_FAIL;
     }
-    if (!is_fd_active(fd) || openFiles[fd].flags == O_RDONLY) {
+    if (!is_fd_active(fd) || (openFiles[fd].flags & O_ACCMODE) == O_RDONLY) {
         errno = EBADF;
         return SYS_FAIL;
     }
@@ -104,7 +102,7 @@ extern "C" int _read(int fd, char *buf, int len) {
         errno = EINVAL; // Invalid arguments
         return SYS_FAIL;
     }
-    if (!is_fd_active(fd) || openFiles[fd].flags == O_WRONLY) {
+    if (!is_fd_active(fd) || (openFiles[fd].flags & O_ACCMODE) == O_WRONLY) {
         errno = EBADF;
         return SYS_FAIL;
     }

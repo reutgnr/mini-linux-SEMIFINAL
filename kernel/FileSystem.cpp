@@ -7,21 +7,10 @@
 
 unsigned int FILE_MAXSIZE;
 Inode inodeTable[NUM_FILES];     //COMPLETLAY uninitialized
-FileDescriptorInfo openFiles[MAX_FD];
+OpenFile openFiles[MAX_FD];
 
 static int currentDirId;        // cwd
-static char path_buffer[MAX_PATH];    // NOT THE ONE IN Shell.cpp! this is possible because static --> INTERNAL LINKAGE
-
-void Inode::setNewFile(const char* name, mode_t type) {
-    this->status = true;
-    this->parentId = currentDirId;
-    strcpy(this->name, name);
-    this->type = type;
-    this->fileSize = 0;
-}
-uint8_t* Inode::getFileStart(){
-    return fileStart;
-}
+static char path_buffer[MAX_PATH];    // NOT THE ONE IN Bash.cpp! this is possible because static --> INTERNAL LINKAGE
 
 void init_filesystem() {
     path_buffer[0] = '/';
@@ -33,12 +22,12 @@ void init_filesystem() {
     //initialize all file entries
     for (auto & inode : inodeTable) {
         inode.fileStart = current_storage;  //fileStart is visible in this function because it's a friend function!!
-        inode.status=false;
+        inode.refcount = 0;
         current_storage += FILE_MAXSIZE;
     }
 
     currentDirId = 0;                       //THIS IS MY ROOT DIRECTORY
-    inodeTable[0].setNewFile("", S_IFDIR);
+    inodeTable[0].setNewFile(S_IFDIR);
 
     openFiles[0].inodeId = STDIN_ID;
     openFiles[0].flags = O_RDONLY;
@@ -67,14 +56,16 @@ void remove_last_from_path() {
     *p = '\0';
 }
 
-void add_to_parent(int inodeId) {
-    int* currentDirFile = (int*)(inodeTable[currentDirId].getFileStart() + inodeTable[currentDirId].fileSize);
-    //the fileSize is measured in bytes - not in the number of children IDs that the directory contains
-    //because each ID is an int (4 bytes)! therefore the conversion to int* must be done AFTER THE POINTER ARITHMETICS
-    *currentDirFile = inodeId;
-    inodeTable[currentDirId].fileSize+=sizeof(int);
+void add_to_parent(int inodeId, const char* name) {
+    Inode& dir = inodeTable[currentDirId];
+    dirent* entry = (dirent*)(dir.getFileStart() + dir.fileSize);
+    
+    entry->inodeId = inodeId;
+    strncpy(entry->name, name, MAX_NAME - 1);
+    entry->name[MAX_NAME - 1] = '\0';
+    
+    dir.fileSize += sizeof(dirent);
 }
-
 
 
 //SOME of newlib syscall implementation
@@ -100,20 +91,22 @@ extern "C" char *getcwd(char *buf, size_t size){
 
 int find_file(const char* name) {
     int offset = 0;
-    while (offset < inodeTable[currentDirId].fileSize) {
-        int childId = *(int*)(inodeTable[currentDirId].getFileStart() + offset);
-        if (inodeTable[childId].status && strcmp(name, inodeTable[childId].name) == 0)
-            return childId;
-        offset += sizeof(int);
+    Inode& dir = inodeTable[currentDirId];
+    while (offset < dir.fileSize) {
+        dirent* entry = (dirent*)(dir.getFileStart() + offset);
+        if (strcmp(name, entry->name) == 0) {
+            return entry->inodeId;
+        }
+        offset += sizeof(dirent);
     }
     return INVALID_INODE;
 }
 
 int create_file(const char* name, mode_t type) {
     for (int i = 0; i < NUM_FILES; i++) {
-        if (!inodeTable[i].status) {
-            inodeTable[i].setNewFile(name, type);
-            add_to_parent(i);
+        if (inodeTable[i].refcount == 0) { // Using refcount or a status bool to find free inode
+            inodeTable[i].setNewFile(type); 
+            add_to_parent(i, name); // Directory now holds the name
             return i;
         }
     }
@@ -158,7 +151,7 @@ extern "C" int _open(const char *name, int flags, ...) {
     // Handle existing file
     // Cannot open directory for writing or truncating
     if (S_ISDIR(inodeTable[inodeId].type)) {
-        if ((flags & O_TRUNC) || !(flags == O_RDONLY)) {
+        if ((flags & O_TRUNC) || !((flags & O_ACCMODE) == O_RDONLY)) {
             errno = EISDIR; // trying to open directory for writing/truncate a directory
             return SYS_FAIL;
         }
@@ -178,7 +171,7 @@ extern "C" int _open(const char *name, int flags, ...) {
     return fd; // Return the new file descriptor
 }
 
-//i dont allow unlinking a directory sorryy
+//i dont allow unlinking a directory sorryy (cause its rm -r and im too lazy to implement flags)
 extern "C" int _unlink(const char* name){
     int inodeId = find_file(name);
     if (inodeId == INVALID_INODE){
@@ -192,13 +185,13 @@ extern "C" int _unlink(const char* name){
             return SYS_FAIL;
         }
         else
-            inodeTable[inodeId].status=false;
+            inodeTable[inodeId].refcount--;
     }
     return 0;
 }
 
 //IGNORING mode COMPLETELY :( theres just no mkdir version without it
-extern "C" int mkdir(const char* name, mode_t mode){
+extern "C" int _mkdir(const char* name, mode_t mode){
     int inodeId = find_file(name);
     if(inodeId != INVALID_INODE){
         errno=EEXIST;
@@ -207,7 +200,7 @@ extern "C" int mkdir(const char* name, mode_t mode){
     return create_file(name,S_IFDIR);
 }
 
-extern "C" int chdir(const char* path){
+extern "C" int _chdir(const char* path){
     if (strcmp(path,".")==0)
         return 0;
     
@@ -244,7 +237,7 @@ void list_current_dir(){
     int offset = 0;
     while (offset < inodeTable[currentDirId].fileSize) {
         int childId = *(int*)(inodeTable[currentDirId].getFileStart() + offset);
-        if (inodeTable[childId].status)
+        if (inodeTable[childId].refcount)
             printf("%s\n",inodeTable[childId].name);
         offset += sizeof(int);
     }

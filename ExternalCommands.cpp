@@ -8,8 +8,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
-#include "kernel/ulib.h"
-
 //static int argc;
 //static char (*argv)[MAX_NAME];  //fucking crazy, this works, but "char argv[][MAX_NAME]" will FAIL in "argv = command_argv"
 //this is just because [] can only work as a CONST pointer. :)
@@ -32,7 +30,7 @@ int cat_from_file(int fd, char* buf){
 
     return bytes_read;
 }
-void cat(int argc, char argv[][MAX_NAME]) {
+void cmd_cat(int argc, char argv[][MAX_NAME]) {
     char temp_buffer[MAX_LINE];
 
     if (argc > 1) { //cat with file arguments (e.g., cat file1 file2)
@@ -54,7 +52,7 @@ void cat(int argc, char argv[][MAX_NAME]) {
     }
 }
 
-void rm(int argc, char argv[][MAX_NAME]) {
+void cmd_rm(int argc, char argv[][MAX_NAME]) {
     if (argc == 1) {
         fprintf(stderr, "%s: missing operand\n", argv[0]); //directly print this specific error
         return;
@@ -65,7 +63,7 @@ void rm(int argc, char argv[][MAX_NAME]) {
     }
 }
 
-void mkdir(int argc, char argv[][MAX_NAME]) {
+void cmd_mkdir(int argc, char argv[][MAX_NAME]) {
     if (argc < 2) {
         fprintf(stderr, "%s: missing operand\n", argv[0]);
         return;
@@ -78,15 +76,62 @@ void mkdir(int argc, char argv[][MAX_NAME]) {
     }
 }
 
+#include "ulib.h"
+
+void cmd_ls() {
+    // In your FS, you can open a directory just like a file for reading
+    int fd = open(".", O_RDONLY);
+    if (fd == SYS_FAIL) {
+        report_system_error("ls", ".", errno);
+        return;
+    }
+
+    dirent entry; // Use your custom dirent from FileSystem.h
+    // Read one custom dirent at a time directly from the "file" data
+    bool printed = false;
+    while (read(fd, &entry, sizeof(dirent)) == sizeof(dirent)) {
+        if (entry.name[0] == '\0' || entry.name[0] == '.') {
+            continue;
+        }
+        printf("%s  ", entry.name);
+        printed = true;
+    }
+    if (printed)
+        printf("\n");
+    close(fd);
+}
+/* VERSION FOR REAL LINUX KERNEL, arm-none-eabi DOESNT EVEN SUPPLY ALL HEADERS
+void ls() {
+    DIR *dir;
+    dirent *entry;
+
+    // Open current directory "."
+    if ((dir = opendir(".")) == NULL) {
+        report_system_error("ls", ".", errno);
+        return;
+    }
+
+    // Iterate through entries
+    while ((entry = readdir(dir)) != NULL) {
+        // Real bash 'ls' hides files starting with '.' by default
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        printf("%s  ", entry->d_name);
+    }
+    printf("\n");
+    closedir(dir);
+}
+*/
 void execute_external_command(int argc, char argv[][MAX_NAME]) {
     if (strcmp(argv[0], "cat") == 0)
-        cat(argc,argv);
+        cmd_cat(argc,argv);
     else if (strcmp(argv[0], "rm") == 0)
-        rm(argc,argv);
+        cmd_rm(argc,argv);
     else if (strcmp(argv[0], "mkdir") == 0)
-        mkdir(argc,argv);
+        cmd_mkdir(argc,argv);
     else if (strcmp(argv[0], "ls") == 0)
-        list_current_dir();
+        cmd_ls();
     else
         fprintf(stderr,"%s: command not found\n", argv[0]);
 }

@@ -14,6 +14,8 @@ extern "C" {
 #define INVALID_INODE -1
 #define SYS_FAIL -1
 
-#define STDIN_ID NUM_FILES + 0
-#define STDOUT_ID NUM_FILES + 1
-#define STDERR_ID NUM_FILES + 2
+
+#define STDIO_INODE 0
+#define ROOT_INODE 1
+
+#define MAJOR_UART 1 // all uart ports have major number 1. in our case we have only one uart port so only one instance (=minor number)

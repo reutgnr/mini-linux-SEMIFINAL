@@ -1,8 +1,6 @@
 /* Provide constants that are needed in Constants.h */
 TEXT_BASE = 0x00000000;
-RODATA_BASE = 0x00400000;
-DATA_BASE = 0x00800000;
-BSS_BASE = 0x00C00000;
+
 PROVIDE(FILESTORAGE_BASE = 0x01000000);
 PROVIDE(FILESTORAGE_TOP = 0x07000000);
 PROVIDE(STACK_TOP = 0x07FFFFFC);
@@ -23,21 +21,15 @@ SECTIONS
     	*(.v4_bx)
     }
 
-    /* read-only data */
-    . = RODATA_BASE;
     .rodata : {
         *(.rodata*)
         *(.gnu.linkonce.r.*)
     }
 
-    /* initialized data */
-    . = DATA_BASE;
     .data : {
         *(.data*)
     }
 
-    /* uninitialized data..... plus all the zeroed variables unfortunately. the compiler forces it, so i must zero the bss myself lol */
-    . = BSS_BASE;
     .bss : {
         _sbss = .;          /* Start of .bss section */
         *(.bss*)

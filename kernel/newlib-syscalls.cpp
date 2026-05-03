@@ -24,7 +24,7 @@ extern "C" int _close(int fd) {
     return 0;
 }
 
-extern "C" int _dup2(int oldfd, int newfd){
+extern "C" int dup2(int oldfd, int newfd){
     // Find a free file descriptor slot
     if (!is_fd_active(oldfd)) {
         errno = EBADF;
@@ -42,7 +42,8 @@ extern "C" int _dup2(int oldfd, int newfd){
 
     return newfd;
 }
-extern "C" int _dup(int oldfd){
+
+extern "C" int dup(int oldfd){
     int newfd = -1;
     for (int i = 0; i < MAX_FD; ++i) {
         if (openFiles[i].inodeId == INVALID_INODE) {
@@ -56,7 +57,7 @@ extern "C" int _dup(int oldfd){
         return SYS_FAIL;
     }
 
-    return _dup2(oldfd,newfd);
+    return dup2(oldfd,newfd);
 }
 
 extern "C" int _write(int fd, const char *buf, int len) { 
@@ -68,18 +69,17 @@ extern "C" int _write(int fd, const char *buf, int len) {
         errno = EBADF;
         return SYS_FAIL;
     }
+    
+    Inode& inode = inodeTable[openFiles[fd].inodeId];
 
-    if (openFiles[fd].inodeId == STDOUT_ID || openFiles[fd].inodeId == STDERR_ID) {
-        // stdout or stderr
-        // this DOES assume that the call was used CORRECTLY and buf does contain at least len char before zero terminator
-        for(int i = 0; i < len; i++)
-            write_char_uart(buf[i]);
-        return len;
+    if (S_ISCHR(inode.type)) {
+        if (inode.major == MAJOR_UART) { 
+            for(int i = 0; i < len; i++)
+                write_char_uart(buf[i]);
+            return len;
+        }
     }
 
-    //regular files (not uart):
-
-    Inode& inode = inodeTable[openFiles[fd].inodeId];
     unsigned int available_storage_space = FILE_MAXSIZE - openFiles[fd].currentOffset;
     int bytes_to_write = (len < available_storage_space) ? len : available_storage_space;
 
@@ -107,35 +107,38 @@ extern "C" int _read(int fd, char *buf, int len) {
         return SYS_FAIL;
     }
 
-    if (openFiles[fd].inodeId == STDIN_ID){
-        int bytes_read = 0;          
-        while (true) {
-            char c = read_char_uart();
-            if(c=='\r' || c=='\n' || c==4) {
-                if ((c=='\r' || c=='\n') && bytes_read < len) {
-                    write_char_uart('\n');      //thats the duckass echoing :))))))))))
-                    buf[bytes_read++] = '\n';
+    Inode& inode = inodeTable[openFiles[fd].inodeId];
+
+    if (S_ISCHR(inode.type)) {
+        if (inode.major == MAJOR_UART){
+            int bytes_read = 0;          
+            while (true) {
+                char c = read_char_uart();
+                if(c=='\r' || c=='\n' || c==4) {
+                    if ((c=='\r' || c=='\n') && bytes_read < len) {
+                        write_char_uart('\n');      //thats the duckass echoing :))))))))))
+                        buf[bytes_read++] = '\n';
+                    }
+                    return bytes_read;              
+                    //when right after flush it DOES differentiate between ctrl+D and newline by the RETURN VALUE... newline will retun 1, and ctrl+D 0!!!!
+                    //to sum up ONLY A ctrl+D AFTER ANY FLUSH WILL GET _read (and its wrapper read()) TO RETURN 0
                 }
-                return bytes_read;              
-                //when right after flush it DOES differentiate between ctrl+D and newline by the RETURN VALUE... newline will retun 1, and ctrl+D 0!!!!
-                //to sum up ONLY A ctrl+D AFTER ANY FLUSH WILL GET _read (and its wrapper read()) TO RETURN 0
-            }
-            if ((c == '\b' || c == 127) && bytes_read > 0) {
-                bytes_read--;
-                write_char_uart('\b');
-                write_char_uart(' ');
-                write_char_uart('\b');
-            }
-            else if (bytes_read < len && c >= 32 && c < 127) {
-                write_char_uart(c);
-                buf[bytes_read++] = c;
+                if ((c == '\b' || c == 127) && bytes_read > 0) {
+                    bytes_read--;
+                    write_char_uart('\b');
+                    write_char_uart(' ');
+                    write_char_uart('\b');
+                }
+                else if (bytes_read < len && c >= 32 && c < 127) {
+                    write_char_uart(c);
+                    buf[bytes_read++] = c;
+                }
             }
         }
     }
 
     //regular files (not uart):
 
-    Inode& inode = inodeTable[openFiles[fd].inodeId];
     int bytes_left_in_file = inode.fileSize - openFiles[fd].currentOffset;
     int bytes_to_read = (len < bytes_left_in_file) ? len : bytes_left_in_file;
 
@@ -152,16 +155,15 @@ extern "C" int _fstat(int fd, struct stat *st) {
         errno = EBADF;
         return SYS_FAIL;
     }
-
     memset(st, 0, sizeof(struct stat));
-
-    int inodeId = openFiles[fd].inodeId;
-    if (inodeId >= NUM_FILES) //STDIN_ID, STDOUT_ID, STDERR_ID
-        st->st_mode = S_IFCHR;
-    else {
-        st->st_mode = inodeTable[inodeId].type;
-        if (S_ISREG(st->st_mode)) // Only regular files have a size
-            st->st_size = inodeTable[inodeId].fileSize;
+    
+    Inode& inode = inodeTable[openFiles[fd].inodeId];
+    st->st_mode = inode.type;
+    
+    if (S_ISREG(inode.type)) {
+        st->st_size = inode.fileSize;
+    } else if (S_ISCHR(inode.type)) {
+        st->st_rdev = (inode.major << 8) | inode.minor; // Standard dev_t encoding
     }
     return 0;
 }

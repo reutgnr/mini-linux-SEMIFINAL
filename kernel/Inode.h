@@ -14,7 +14,9 @@ struct Inode {
     int major;
     int minor;
 
-    void setNewFile(mode_t type);     //the entire inode table exists from the start, to add a file you just set the inode to contain it
+    int parentId;     // cuz to implement with ".",".." i need hard links, dont wannaaaa
+
+    void setNewFile(mode_t type, int major = 0, int minor = 0);     //the entire inode table exists from the start, to add a file you just set the inode to contain it
     uint8_t* getFileStart();
     friend void init_filesystem();  //friend so it can access private fields....
 private:

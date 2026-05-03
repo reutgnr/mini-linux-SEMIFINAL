@@ -12,6 +12,25 @@ OpenFile openFiles[MAX_FD];
 static int currentDirId;        // cwd
 static char path_buffer[MAX_PATH];    // NOT THE ONE IN Bash.cpp! this is possible because static --> INTERNAL LINKAGE
 
+
+/*----------- Inode.cpp ----------------*/
+
+void Inode::setNewFile(mode_t type, int major, int minor) {
+    this->refcount = 1; // Mark as used
+    this->type = type;
+    this->fileSize = 0;
+    this->major = major;
+    this->minor = minor;
+    this->parentId = currentDirId; // Crucial for 'chdir ..' to work
+}
+
+uint8_t* Inode::getFileStart(){
+    return fileStart;
+}
+/*--------------------------------------*/
+
+#include <unistd.h>
+
 void init_filesystem() {
     path_buffer[0] = '/';
     path_buffer[1] = '\0';
@@ -26,17 +45,21 @@ void init_filesystem() {
         current_storage += FILE_MAXSIZE;
     }
 
-    currentDirId = 0;                       //THIS IS MY ROOT DIRECTORY
-    inodeTable[0].setNewFile(S_IFDIR);
+    currentDirId = ROOT_INODE;
+    inodeTable[ROOT_INODE].setNewFile(S_IFDIR);
 
-    openFiles[0].inodeId = STDIN_ID;
-    openFiles[0].flags = O_RDONLY;
-    openFiles[1].inodeId = STDOUT_ID;
-    openFiles[1].flags = O_WRONLY;
-    openFiles[2].inodeId = STDOUT_ID;
-    openFiles[2].flags = O_WRONLY;
-    //yes i refer to the streams as the FILES with id NUM_FILES+0, NUM_FILES+1, NUM_FILES+2.
-    //because initially fd=0,1,2 point to them but soon the might not so we MUST have a way to distinguish between the streams THEMSELVES, unreliably on FDs.
+    inodeTable[STDIO_INODE].setNewFile(S_IFCHR, MAJOR_UART, 0);
+    for (int i = 0; i < 3; i++) {
+        openFiles[i].inodeId = STDIO_INODE;
+        openFiles[i].flags = (i == 0) ? O_RDONLY : O_WRONLY;
+        openFiles[i].currentOffset = 0;
+    }
+    openFiles[STDIN_FILENO].inodeId = STDIO_INODE;
+    openFiles[STDIN_FILENO].flags = O_RDONLY;
+    openFiles[STDOUT_FILENO].inodeId = STDIO_INODE;
+    openFiles[STDOUT_FILENO].flags = O_WRONLY;
+    openFiles[STDERR_FILENO].inodeId = STDIO_INODE;
+    openFiles[STDERR_FILENO].flags = O_WRONLY;
 
     for (int i=3; i<MAX_FD; i++)
         openFiles[i].inodeId = INVALID_INODE;
@@ -89,12 +112,16 @@ extern "C" char *getcwd(char *buf, size_t size){
     return buf;
 }
 
-int find_file(const char* name) {
+int find_file(const char* path) {
+    if (strcmp(path, ".") == 0) return currentDirId;
+    if (strcmp(path, "..") == 0) return inodeTable[currentDirId].parentId;
+    if (strcmp(path, "/") == 0) return ROOT_INODE;
+
     int offset = 0;
     Inode& dir = inodeTable[currentDirId];
     while (offset < dir.fileSize) {
         dirent* entry = (dirent*)(dir.getFileStart() + offset);
-        if (strcmp(name, entry->name) == 0) {
+        if (strcmp(path, entry->name) == 0) {
             return entry->inodeId;
         }
         offset += sizeof(dirent);
@@ -113,8 +140,8 @@ int create_file(const char* name, mode_t type) {
     return INVALID_INODE;
 }
 
-extern "C" int _open(const char *name, int flags, ...) {
-    if (name == nullptr) {
+extern "C" int _open(const char *path, int flags, ...) {
+    if (path == nullptr) {
         errno = EFAULT;
         return SYS_FAIL;
     }
@@ -132,7 +159,7 @@ extern "C" int _open(const char *name, int flags, ...) {
         return SYS_FAIL;
     }
 
-    int inodeId = find_file(name);
+    int inodeId = find_file(path);
 
     // Handle O_CREAT flag
     if (inodeId == INVALID_INODE) {
@@ -141,7 +168,7 @@ extern "C" int _open(const char *name, int flags, ...) {
             return SYS_FAIL;
         }
 
-        inodeId=create_file(name,S_IFREG);
+        inodeId=create_file(path,S_IFREG);
         if (inodeId == INVALID_INODE) {
             errno = ENOSPC; // No space left on device (no free inodeTable inode)
             return SYS_FAIL;
@@ -172,8 +199,8 @@ extern "C" int _open(const char *name, int flags, ...) {
 }
 
 //i dont allow unlinking a directory sorryy (cause its rm -r and im too lazy to implement flags)
-extern "C" int _unlink(const char* name){
-    int inodeId = find_file(name);
+extern "C" int _unlink(const char* path){
+    int inodeId = find_file(path);
     if (inodeId == INVALID_INODE){
         errno = ENOENT;
         return SYS_FAIL;
@@ -191,7 +218,7 @@ extern "C" int _unlink(const char* name){
 }
 
 //IGNORING mode COMPLETELY :( theres just no mkdir version without it
-extern "C" int _mkdir(const char* name, mode_t mode){
+extern "C" int mkdir(const char* name, mode_t mode){
     int inodeId = find_file(name);
     if(inodeId != INVALID_INODE){
         errno=EEXIST;
@@ -200,45 +227,30 @@ extern "C" int _mkdir(const char* name, mode_t mode){
     return create_file(name,S_IFDIR);
 }
 
-extern "C" int _chdir(const char* path){
-    if (strcmp(path,".")==0)
-        return 0;
-    
-    if (strcmp(path,"..")==0) {
-        currentDirId = inodeTable[currentDirId].parentId;
-        remove_last_from_path();
-        return 0;
-    }
-
-    if (strcmp(path,"/")==0) {
-        currentDirId = 0;
-        path_buffer[0] = '/';
-        path_buffer[1] = '\0';
-        return 0;
-    }
+extern "C" int chdir(const char* path){
     int inodeId = find_file(path);
-    if (inodeId == INVALID_INODE){
+    if (inodeId == INVALID_INODE) {
         errno = ENOENT;
         return SYS_FAIL;
     }
-    if (!S_ISDIR(inodeTable[inodeId].type)){
+
+    if (!S_ISDIR(inodeTable[inodeId].type)) {
         errno = ENOTDIR;
         return SYS_FAIL;
     }
-    currentDirId = inodeId;
-    add_to_path(inodeTable[inodeId].name);
-    return 0;
-}
 
-
-#include <stdio.h>
-
-void list_current_dir(){
-    int offset = 0;
-    while (offset < inodeTable[currentDirId].fileSize) {
-        int childId = *(int*)(inodeTable[currentDirId].getFileStart() + offset);
-        if (inodeTable[childId].refcount)
-            printf("%s\n",inodeTable[childId].name);
-        offset += sizeof(int);
+    // Now simply handle the path string side-effects
+    if (strcmp(path, "..") == 0) {
+        remove_last_from_path();
+    } 
+    else if (strcmp(path, "/") == 0) {
+        path_buffer[0] = '/';
+        path_buffer[1] = '\0';
+    } 
+    else if (strcmp(path, ".") != 0) {
+        add_to_path(path);
     }
+
+    currentDirId = inodeId; // Works for ALL cases now!
+    return 0;
 }

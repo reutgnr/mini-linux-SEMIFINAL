@@ -3,6 +3,8 @@
 **mini-linux** is a tiny, Linux-inspired OS running on a QEMU-emulated ARM device. 
 The primary goal of this project is to create an operating system for a completely "naked" device - starting from the very first instruction that the CPU executes upon power-on.
 
+<br>
+
 ## Emulating Real Hardware Behavior
 
 When an emulator like QEMU loads an ELF file, it typically acts as a high-level loader: it reads the ELF header, locates the entry point, and automatically sets the CPU's instruction pointer to that address.
@@ -24,6 +26,8 @@ For execution to begin correctly, the binary must be structured so that the very
 - **Linking:** The linker script places the startup assembly at the start of the binary image and sets the base address to match the reset vector.
 - **Emulation:** The QEMU generic loader is pointed to that same address, so the binary lands precisely where the CPU expects it.
 
+<br>
+
 ## Shell Interface
 
 The shell is a minimalist reimplementation of Bash which supports:
@@ -33,6 +37,8 @@ The shell is a minimalist reimplementation of Bash which supports:
 
 While inspired by Linux, mini-linux does not implement virtual memory or multitasking. As a result, unlike standard Bash, external commands are not executed as child processes - they run directly within the shell's execution context. They are still referred to as "external commands" to reflect their functional equivalence to their Bash counterparts.
 
+<br>
+
 ## Implementation Details
 
 mini-linux is emulated on **VersatilePB**, an ARM board with a reset vector at `0x0`. The C standard library is provided by Newlib, a lightweight C library optimized for embedded systems, which requires implementing its syscall layer.
@@ -41,6 +47,8 @@ The filesystem is intentionally minimal: every file maps directly to a single in
 
 The directory structure is simplistic as well - rather than using the `.` and `..` hard links found in traditional Unix-like systems, each inode holds a **parent directory pointer**. This means every file belongs to exactly one directory, and hard links are not supported (`refcount` is always `0` or `1`).
 This simplification keeps the directory traversal logic compact while preserving familiar hierarchical navigation.
+
+<br>
 
 ## How to Build
 

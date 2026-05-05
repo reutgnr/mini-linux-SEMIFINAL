@@ -46,8 +46,7 @@ mini-linux is emulated on **VersatilePB**, an ARM board with a reset vector at `
 The filesystem is intentionally minimal: every file maps directly to a single inode, and all inodes are allocated at program startup. A fixed number of files (`NUM_FILES`) is distributed evenly across the memory region between `FILESTORAGE_BASE` and `FILESTORAGE_TOP`, and each inode contains a `refcount` field that determines whether the file actually exist or not.
 
 The directory structure is simplistic as well - rather than using the `.` and `..` hard links found in traditional Unix-like systems, each inode holds a **parent directory pointer**. This means every file belongs to exactly one directory, and hard links are not supported (`refcount` is always `0` or `1`).
-This simplification keeps the directory traversal logic compact while preserving familiar hierarchical navigation.
-
+This simplification keeps the directory traversal logic compact while still preserving a Unix-compatible interface: the path resolver fully supports `.` and `..` expressions, so the directory structure appears identical to traditional Unix from the outside.
 <br>
 
 ## How to Build

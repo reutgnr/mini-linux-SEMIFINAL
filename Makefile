@@ -11,6 +11,7 @@ OBJCOPY = $(TOOLCHAIN)-objcopy
 
 CXXFLAGS = -ffreestanding -nostdlib -fno-exceptions -fno-rtti
 LDLIBS = -Wl,--start-group -lgcc -lc -Wl,--end-group
+LINKER_SCRIPT = versatilepb.ld
 
 KERNEL_DIR = kernel
 CPP_SOURCES = $(wildcard *.cpp $(KERNEL_DIR)/*.cpp)
@@ -23,38 +24,16 @@ ASM_OBJECTS = $(patsubst %.S,%.o,$(ASM_SOURCES))
 # Targets
 # ================================================================
 
-# Build both ELF and BIN using the chosen LINKER_SCRIPT
-all: check_linker removal build_with_current_linker
-	@echo "--- Build complete (LINKER_SCRIPT=$(LINKER_SCRIPT)) ---"
-
-check_linker:
-ifeq ($(wildcard $(LINKER_SCRIPT)),)
-	$(error LINKER_SCRIPT "$(LINKER_SCRIPT)" does not exist)
-else ifneq ($(suffix $(LINKER_SCRIPT)),.ld)
-	$(error LINKER_SCRIPT must end in .ld)
-endif
-
-removal:
-	rm -f $(OUTFILE).elf $(OUTFILE).bin
-
-build_with_current_linker: $(OUTFILE).elf $(OUTFILE).bin
+all: $(OUTFILE).bin
+	@echo "--- Build complete ---"
 
 run: 
-ifeq ($(FORMAT),bin)
-	@echo "--- Running $(OUTFILE).$(FORMAT) using QEMU TOOL=generic loader ---"
+	@echo "--- Running $(OUTFILE).bin using QEMU TOOL=generic loader ---"
 	qemu-system-arm -M versatilepb -nographic -serial mon:stdio \
-		-device loader,file=$(OUTFILE).$(FORMAT),addr=0x0 2>/dev/null
-else ifeq ($(FORMAT),elf)
-	@echo "--- Running $(OUTFILE).$(FORMAT) using QEMU TOOL=kernel ---"
-	qemu-system-arm -M versatilepb -nographic -serial mon:stdio \
-		-kernel $(OUTFILE).$(FORMAT) 2>/dev/null
-else
-	$(error Invalid FORMAT. Use bin or elf)
-endif
-
+		-device loader,file=$(OUTFILE).bin,addr=0x0 2>/dev/null
 clean:
 	@echo "--- Cleaning up build artifacts ---"
-	@rm -f $(OUTFILE).elf $(OUTFILE).bin $(CPP_OBJECTS) $(ASM_OBJECTS)
+	@rm -f $(OUTFILE).bin $(CPP_OBJECTS) $(ASM_OBJECTS)
 
 # ================================================================
 # Build rules
@@ -71,15 +50,11 @@ clean:
 	@echo "--- Assembling $< ---"
 	@$(AS) -c $< -o $@
 
-# Link ELF
-$(OUTFILE).elf: $(CPP_OBJECTS) $(ASM_OBJECTS) $(LINKER_SCRIPT)
-	@echo "--- Linking $(OUTFILE).elf: ---"
-	$(CXX) $(CXXFLAGS) -T $(LINKER_SCRIPT) $(CPP_OBJECTS) $(ASM_OBJECTS) -o $@ $(LDLIBS)
-
-# Convert ELF → BIN
-$(OUTFILE).bin: $(OUTFILE).elf
+$(OUTFILE).bin: $(CPP_OBJECTS) $(ASM_OBJECTS)
 	@echo "--- Generating $(OUTFILE).bin: ---"
-	$(OBJCOPY) -O binary $< $@
+	$(CXX) $(CXXFLAGS) -T $(LINKER_SCRIPT) $(CPP_OBJECTS) $(ASM_OBJECTS) -o $(OUTFILE).elf $(LDLIBS)
+	$(OBJCOPY) -O binary $(OUTFILE).elf $@
+	rm -f $(OUTFILE).elf
 
 # ================================================================
 

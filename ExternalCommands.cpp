@@ -1,4 +1,5 @@
 #include "ShellConstants.h"
+#include "include/fs_types.h"
 #include "ErrorReport.h"
 
 #include <string.h>
@@ -76,29 +77,54 @@ void cmd_mkdir(int argc, char argv[][MAX_NAME]) {
     }
 }
 
-#include "ulib.h"
-
-void cmd_ls() {
-    // In your FS, you can open a directory just like a file for reading
-    int fd = open(".", O_RDONLY);
+void list_single_path(const char* path, bool show_header) {
+    int fd = open(path, O_RDONLY);
     if (fd == SYS_FAIL) {
-        report_system_error("ls", ".", errno);
+        report_system_error("ls", path, errno);
         return;
     }
 
-    dirent entry; // Use your custom dirent from FileSystem.h
-    // Read one custom dirent at a time directly from the "file" data
+    struct stat st;
+    if (fstat(fd, &st) == SYS_FAIL) {
+        report_system_error("ls", path, errno);
+        close(fd);
+        return;
+    }
+
+    // If it's a file, just print its name (standard ls behavior)
+    if (!S_ISDIR(st.st_mode)) {
+        printf("%s\n", path);
+        close(fd);
+        return;
+    }
+
+    if (show_header) printf("%s:\n", path);
+
+    dirent entry;
     bool printed = false;
+    // This reads the actual 'dirent' structs you write in add_to_dir[cite: 2, 3]
     while (read(fd, &entry, sizeof(dirent)) == sizeof(dirent)) {
-        if (entry.name[0] == '\0' || entry.name[0] == '.') {
-            continue;
-        }
+        if (entry.name[0] == '\0') continue;
+        
         printf("%s  ", entry.name);
         printed = true;
     }
-    if (printed)
-        printf("\n");
+    
+    if (printed) printf("\n");
     close(fd);
+}
+
+void cmd_ls(int argc, char argv[][MAX_NAME]) {
+    if (argc == 1) {
+        // Default to current directory[cite: 11]
+        list_single_path(".", false);
+    } else {
+        for (int i = 1; i < argc; ++i) {
+            // Print headers if there are multiple arguments
+            list_single_path(argv[i], argc > 2);
+            if (argc > 2 && i < argc - 1) printf("\n");
+        }
+    }
 }
 /* VERSION FOR REAL LINUX KERNEL, arm-none-eabi DOESNT EVEN SUPPLY ALL HEADERS
 void ls() {
@@ -131,7 +157,7 @@ void execute_external_command(int argc, char argv[][MAX_NAME]) {
     else if (strcmp(argv[0], "mkdir") == 0)
         cmd_mkdir(argc,argv);
     else if (strcmp(argv[0], "ls") == 0)
-        cmd_ls();
+        cmd_ls(argc,argv);
     else
         fprintf(stderr,"%s: command not found\n", argv[0]);
 }

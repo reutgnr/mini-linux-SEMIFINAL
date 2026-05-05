@@ -1,6 +1,6 @@
-#include "Inode.h"
 #include "uart.h"
 #include "FileSystem.h"
+#include "../include/fs_types.h"
 
 #include <string.h>
 #include <errno.h>
@@ -21,7 +21,7 @@ extern "C" int _close(int fd) {
     }
 
     openFiles[fd].inodeId = INVALID_INODE;
-    return 0;
+    return SYS_SUCCESS;
 }
 
 extern "C" int dup2(int oldfd, int newfd){
@@ -163,9 +163,9 @@ extern "C" int _fstat(int fd, struct stat *st) {
     if (S_ISREG(inode.type)) {
         st->st_size = inode.fileSize;
     } else if (S_ISCHR(inode.type)) {
-        st->st_rdev = (inode.major << 8) | inode.minor; // Standard dev_t encoding
+        st->st_rdev = inode.major; // Standard dev_t encoding is:  (inode.major << 8) | inode.minor
     }
-    return 0;
+    return SYS_SUCCESS;
 }
 
 //FROM NOW ON: printf/fptintf recursively reference to them, but not depend on their behavior

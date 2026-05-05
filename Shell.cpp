@@ -1,6 +1,5 @@
 #include "ShellConstants.h"
 #include "ErrorReport.h"
-
 #include "ExternalCommands.h"
 
 #include <stdio.h>
@@ -10,12 +9,13 @@
 #include <sys/stat.h>
 #include <string.h>
 
-//a little helper that cstring doesnt have:
-void strcpy_till_space(char* dest, const char* src) {
+//a little helper that cstring doesnt have: ALSOOO IT ADVACES SOURCE SO WE ONLY READ THE REST NEXT TIME
+const char* strcpy_till_space(char* dest, const char* src) {
     while (*src && *src != ' ' && *src != '\n') {
         *dest++ = *src++;
     }
     *dest = '\0';
+    return src;
 }
 
 // static vars. THIS path_buffer IS NOT THE ONE IN kernel/FileSystem.cpp
@@ -114,7 +114,7 @@ bool parse_command() {
 
             while (*p == ' ') p++; // Skip spaces after redirection operator
 
-            strcpy_till_space(name, p); // Extract filename for redirection
+            p = strcpy_till_space(name, p); // Extract filename for redirection
             if (!redirections_setup(name, new_flags, target_fd)) {
                 // If redirection setup fails, restore and return false. 
                 //This is exactly real bash behavior (redirection are serial from first to last, and only when reaches error stop the command)
@@ -128,7 +128,7 @@ bool parse_command() {
             p++; // Consume '<'
             while (*p == ' ') p++; // Skip spaces after redirection operator
 
-            strcpy_till_space(name, p); // Extract filename for redirection
+            p = strcpy_till_space(name, p); // Extract filename for redirection
             if (!redirections_setup(name, new_flags, STDIN_FILENO)) {
                 // If redirection setup fails, restore and return false.
                 redirections_cleanup();
@@ -140,11 +140,9 @@ bool parse_command() {
                 report_shell_error(nullptr, nullptr, E2BIG); // E2BIG: Argument list too long
                 return false; 
             }
-            strcpy_till_space(argv[argc], p);
+            p = strcpy_till_space(argv[argc], p);
             argc++;
         }
-        // Advance pointer to the end of the current word
-        while (*p && *p != ' ') p++;
     }
 }
 

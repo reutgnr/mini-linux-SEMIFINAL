@@ -41,7 +41,7 @@ While inspired by Linux, mini-linux does not implement virtual memory or multita
 
 ## Implementation Details
 
-mini-linux is emulated on **VersatilePB**, an ARM board with a reset vector at `0x0`. The C standard library is provided by Newlib, a lightweight C library optimized for embedded systems, which requires implementing its syscall layer.
+mini-linux is emulated on **VersatilePB**, an ARM board with a reset vector at `0x0`. The C standard library is provided by Newlib, a lightweight C library designed for embedded systems, which requires implementing its syscall layer.
 
 The filesystem is intentionally minimal: every file maps directly to a single inode, and all inodes are allocated at program startup. A fixed number of files (`NUM_FILES`) is distributed evenly across the memory region between `FILESTORAGE_BASE` and `FILESTORAGE_TOP`, and each inode contains a `refcount` field that determines whether the file actually exist or not.
 
@@ -62,7 +62,7 @@ sudo apt install gcc-arm-none-eabi
 sudo apt install qemu-system-arm
 ```
 
-The second command installs the required compiler for this project, **GNU Arm Embedded Toolchain**, which bundles the Newlib C library.
+The second command installs the required compiler for this project, **GNU Arm Embedded Toolchain**, which integrates the Newlib C library.
 
 ### Makefile Targets
 
@@ -71,4 +71,3 @@ The second command installs the required compiler for this project, **GNU Arm Em
 | `make`        | Build the project         |
 | `make run`    | Emulate in QEMU           |
 | `make clean`  | Remove build artifacts    |
-

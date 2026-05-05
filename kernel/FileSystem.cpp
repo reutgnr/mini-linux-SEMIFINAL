@@ -1,9 +1,10 @@
 #include "FileSystem.h"
-#include "Inode.h"
+#include "../include/fs_types.h"
 
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>      //declaration of open (and also all the O_ flags lol)
+#include <unistd.h>     //for init_filesystem
 
 unsigned int FILE_MAXSIZE;
 Inode inodeTable[NUM_FILES];     //COMPLETLAY uninitialized
@@ -11,25 +12,6 @@ OpenFile openFiles[MAX_FD];
 
 static int currentDirId;        // cwd
 static char path_buffer[MAX_PATH];    // NOT THE ONE IN Bash.cpp! this is possible because static --> INTERNAL LINKAGE
-
-
-/*----------- Inode.cpp ----------------*/
-
-void Inode::setNewFile(mode_t type, int major, int minor) {
-    this->refcount = 1; // Mark as used
-    this->type = type;
-    this->fileSize = 0;
-    this->major = major;
-    this->minor = minor;
-    this->parentId = currentDirId; // Crucial for 'chdir ..' to work
-}
-
-uint8_t* Inode::getFileStart(){
-    return fileStart;
-}
-/*--------------------------------------*/
-
-#include <unistd.h>
 
 void init_filesystem() {
     path_buffer[0] = '/';
@@ -47,49 +29,122 @@ void init_filesystem() {
 
     currentDirId = ROOT_INODE;
     inodeTable[ROOT_INODE].setNewFile(S_IFDIR);
+    inodeTable[ROOT_INODE].parentId = ROOT_INODE;
 
-    inodeTable[STDIO_INODE].setNewFile(S_IFCHR, MAJOR_UART, 0);
-    for (int i = 0; i < 3; i++) {
+    inodeTable[STDIO_INODE].setNewFile(S_IFCHR, MAJOR_UART);
+    // I DONT SET parentId FOR THE CHARACTER DEVICES LOL 
+    // because i have no reason to create a dev directory. i have only one device (the console = standard io) and it exists as fds from the start.
+    
+    for (int i = 0; i < 3; i++)
         openFiles[i].inodeId = STDIO_INODE;
-        openFiles[i].flags = (i == 0) ? O_RDONLY : O_WRONLY;
-        openFiles[i].currentOffset = 0;
-    }
-    openFiles[STDIN_FILENO].inodeId = STDIO_INODE;
     openFiles[STDIN_FILENO].flags = O_RDONLY;
-    openFiles[STDOUT_FILENO].inodeId = STDIO_INODE;
     openFiles[STDOUT_FILENO].flags = O_WRONLY;
-    openFiles[STDERR_FILENO].inodeId = STDIO_INODE;
     openFiles[STDERR_FILENO].flags = O_WRONLY;
 
     for (int i=3; i<MAX_FD; i++)
         openFiles[i].inodeId = INVALID_INODE;
 }
 
-void add_to_path(const char* name) {
-    char* p=path_buffer;
-    while (*p != '\0') p++;
-    if (p != path_buffer + 1)
-        *p++ = '/';
-    strcpy(p, name);
-}
-void remove_last_from_path() {
-    char* p=path_buffer;
-    while (*p != '\0') p++;
-    while (*p != '/' && p > path_buffer + 1) p--;
-    *p = '\0';
+int dirlookup(int dirId, const char* name) {
+    if (strcmp(name, ".") == 0)  return dirId;
+    if (strcmp(name, "..") == 0) return inodeTable[dirId].parentId;
+
+    Inode& dir = inodeTable[dirId];
+    int offset = 0;
+    while (offset < dir.fileSize) {
+        dirent* entry = (dirent*)(dir.getFileStart() + offset);
+        if (strcmp(entry->name, name) == 0)
+            return entry->inodeId;
+        offset += sizeof(dirent);
+    }
+    return INVALID_INODE;
 }
 
-void add_to_parent(int inodeId, const char* name) {
-    Inode& dir = inodeTable[currentDirId];
-    dirent* entry = (dirent*)(dir.getFileStart() + dir.fileSize);
+static const char* skipelem(const char* path, char* name) {
+    while (*path == '/') path++;
+    if (*path == '\0') return nullptr;
+
+    const char* const name_start = path;
+    while (*path != '/' && *path != '\0') path++;
+
+    int len = path - name_start;
+    if (len >= MAX_NAME) len = MAX_NAME - 1;
+    memcpy(name, name_start, len);
+    name[len] = '\0';
+
+    while (*path == '/') path++;    // MUST USE because the check is *path == '\0'
+    return path;
+}
+
+static int namex(const char* path, char* name, bool look_for_parent) {
+    int inodeId = (*path == '/') ? ROOT_INODE : currentDirId;
+
+    while ((path = skipelem(path, name)) != nullptr) {
+        // Check if the current 'inodeId' is a directory before looking inside it
+        if (!S_ISDIR(inodeTable[inodeId].type)) {
+            errno = ENOTDIR;                //thats an URGENT error, path is wrong, make sure not to override this error
+            return INVALID_INODE;
+        }
+
+        if (look_for_parent && *path == '\0') {
+            // Found the parent. 'name' holds the final component.
+            return inodeId;
+        }
+
+        inodeId = dirlookup(inodeId, name);
+        if (inodeId == INVALID_INODE) {
+            errno = ENOENT;
+            return INVALID_INODE;
+        }
+    }
     
-    entry->inodeId = inodeId;
+    return inodeId;
+}
+
+//CAN ONLY FIND EXISTING FILEEEE we cant create files like this.
+int find_inode(const char* path, char* name) {
+    return namex(path, name, false);
+}
+
+//WORKS WHEN PARENT EXISTS BUT CHILD STILL DOESNNN
+int find_parent_inode(const char* path, char* child_name) {
+    return namex(path, child_name, true);
+}
+
+
+void add_to_dir(int dirId, const char* name, int inodeId) {
+    Inode& dir = inodeTable[dirId];
+    dirent* entry = (dirent*)(dir.getFileStart() + dir.fileSize);
     strncpy(entry->name, name, MAX_NAME - 1);
     entry->name[MAX_NAME - 1] = '\0';
-    
+    entry->inodeId = inodeId;
     dir.fileSize += sizeof(dirent);
 }
 
+int create_file(const char* path, mode_t type) {
+    char name[MAX_NAME];
+    int parentId = find_parent_inode(path, name);   // walk to parent
+    if (parentId == INVALID_INODE) 
+        return INVALID_INODE;
+    
+    //HERE?? YEA:DD
+    size_t len = strlen(path);
+    if (len > 0 && path[len - 1] == '/' && !S_ISDIR(type)) {
+        errno = EISDIR; // path ending in / always implies its a path to a directory.
+        return INVALID_INODE;
+    }
+
+    for (int i = 0; i < NUM_FILES; i++) {
+        if (inodeTable[i].refcount == 0) {
+            inodeTable[i].setNewFile(type);
+            inodeTable[i].parentId = parentId;   // set parent correctly
+            add_to_dir(parentId, name, i);
+            return i;
+        }
+    }
+    errno = ENOSPC;
+    return INVALID_INODE;
+}
 
 //SOME of newlib syscall implementation
 
@@ -112,34 +167,6 @@ extern "C" char *getcwd(char *buf, size_t size){
     return buf;
 }
 
-int find_file(const char* path) {
-    if (strcmp(path, ".") == 0) return currentDirId;
-    if (strcmp(path, "..") == 0) return inodeTable[currentDirId].parentId;
-    if (strcmp(path, "/") == 0) return ROOT_INODE;
-
-    int offset = 0;
-    Inode& dir = inodeTable[currentDirId];
-    while (offset < dir.fileSize) {
-        dirent* entry = (dirent*)(dir.getFileStart() + offset);
-        if (strcmp(path, entry->name) == 0) {
-            return entry->inodeId;
-        }
-        offset += sizeof(dirent);
-    }
-    return INVALID_INODE;
-}
-
-int create_file(const char* name, mode_t type) {
-    for (int i = 0; i < NUM_FILES; i++) {
-        if (inodeTable[i].refcount == 0) { // Using refcount or a status bool to find free inode
-            inodeTable[i].setNewFile(type); 
-            add_to_parent(i, name); // Directory now holds the name
-            return i;
-        }
-    }
-    return INVALID_INODE;
-}
-
 extern "C" int _open(const char *path, int flags, ...) {
     if (path == nullptr) {
         errno = EFAULT;
@@ -159,20 +186,29 @@ extern "C" int _open(const char *path, int flags, ...) {
         return SYS_FAIL;
     }
 
-    int inodeId = find_file(path);
+    char buf[MAX_NAME];
+    int inodeId = find_inode(path, buf);
 
     // Handle O_CREAT flag
     if (inodeId == INVALID_INODE) {
-        if (!(flags & O_CREAT)) {
-            errno = ENOENT; // File does not exist and O_CREAT not specified
+        if (errno != ENOENT)
             return SYS_FAIL;
-        }
+        
+        // now the case is ENOENT
+        if (!(flags & O_CREAT))
+            return SYS_FAIL;
 
-        inodeId=create_file(path,S_IFREG);
-        if (inodeId == INVALID_INODE) {
-            errno = ENOSPC; // No space left on device (no free inodeTable inode)
+        // HERE?? but this only handles REGULAR FILES, not any non-directory............
+        /*
+        if (path[strlen(path)-1] == '/'){
+            errno = EISDIR;
             return SYS_FAIL;
         }
+        */
+
+        inodeId = create_file(path, S_IFREG);
+        if (inodeId == INVALID_INODE)
+            return SYS_FAIL;
     }
 
     // Handle existing file
@@ -199,58 +235,97 @@ extern "C" int _open(const char *path, int flags, ...) {
 }
 
 //i dont allow unlinking a directory sorryy (cause its rm -r and im too lazy to implement flags)
-extern "C" int _unlink(const char* path){
-    int inodeId = find_file(path);
-    if (inodeId == INVALID_INODE){
-        errno = ENOENT;
+
+extern "C" int _unlink(const char* path) {
+    char name[MAX_NAME];
+    int targetId = find_inode(path, name);
+    if (targetId == INVALID_INODE)
+        return SYS_FAIL;
+
+    if (S_ISDIR(inodeTable[targetId].type)) {
+        errno = EISDIR;
         return SYS_FAIL;
     }
-    else
-    {
-        if (S_ISDIR(inodeTable[inodeId].type)){
-            errno = EISDIR;
-            return SYS_FAIL;
+    
+    int parentId = inodeTable[targetId].parentId;
+    
+    Inode& parent = inodeTable[parentId];
+    int offset = 0;
+    while (offset < parent.fileSize) {
+        dirent* entry = (dirent*)(parent.getFileStart() + offset);
+        if (strcmp(entry->name, name) == 0) {
+            int targetId = entry->inodeId;
+            
+            if (S_ISDIR(inodeTable[targetId].type)) {
+                errno = EISDIR; // Cannot unlink a directory with this syscall
+                return SYS_FAIL;
+            }
+
+            // Move the last entry into this slot to keep memory contiguous
+            dirent* last_entry = (dirent*)(parent.getFileStart() + parent.fileSize - sizeof(dirent));
+            *entry = *last_entry;
+            
+            parent.fileSize -= sizeof(dirent);
+            inodeTable[targetId].refcount = 0; // Free the inode for reuse
+            return SYS_SUCCESS;
         }
-        else
-            inodeTable[inodeId].refcount--;
+        offset += sizeof(dirent);
     }
-    return 0;
+    
+    errno = ENOENT;     // should NEVER reach this case because the showed target EXISTS and only then we retrieved the parent
+    return SYS_FAIL;
 }
 
 //IGNORING mode COMPLETELY :( theres just no mkdir version without it
-extern "C" int mkdir(const char* name, mode_t mode){
-    int inodeId = find_file(name);
+extern "C" int mkdir(const char* path, mode_t mode){
+    char buf[MAX_NAME];
+    int inodeId = find_inode(path, buf);
     if(inodeId != INVALID_INODE){
-        errno=EEXIST;
+        errno = EEXIST;
         return SYS_FAIL;
     }
-    return create_file(name,S_IFDIR);
+    return (create_file(path ,S_IFDIR) == INVALID_INODE)? SYS_FAIL : SYS_SUCCESS;
 }
 
-extern "C" int chdir(const char* path){
-    int inodeId = find_file(path);
-    if (inodeId == INVALID_INODE) {
-        errno = ENOENT;
-        return SYS_FAIL;
+static void rebuild_path_buffer() {
+    // walk parentId chain from currentDirId to root, build path
+    int ids[64]; 
+    int depth = 0;
+    int cur = currentDirId;
+    while (cur != ROOT_INODE) {
+        ids[depth++] = cur;
+        cur = inodeTable[cur].parentId;
     }
-
-    if (!S_ISDIR(inodeTable[inodeId].type)) {
-        errno = ENOTDIR;
-        return SYS_FAIL;
+    path_buffer[0] = '/'; path_buffer[1] = '\0';
+    for (int i = depth - 1; i >= 0; i--) {
+        // find this id's name in its parent
+        int parentId = inodeTable[ids[i]].parentId;
+        Inode& parent = inodeTable[parentId];
+        int offset = 0;
+        while (offset < parent.fileSize) {
+            dirent* e = (dirent*)(parent.getFileStart() + offset);
+            if (e->inodeId == ids[i]) {
+                if (strlen(path_buffer) > 1) 
+                    strcat(path_buffer, "/");
+                strcat(path_buffer, e->name);
+                break;
+            }
+            offset += sizeof(dirent);
+        }
     }
+}
 
-    // Now simply handle the path string side-effects
-    if (strcmp(path, "..") == 0) {
-        remove_last_from_path();
-    } 
-    else if (strcmp(path, "/") == 0) {
-        path_buffer[0] = '/';
-        path_buffer[1] = '\0';
-    } 
-    else if (strcmp(path, ".") != 0) {
-        add_to_path(path);
+extern "C" int chdir(const char* path) {
+    char buf[MAX_NAME];
+    int inodeId = find_inode(path, buf);
+    if (inodeId == INVALID_INODE)
+        return SYS_FAIL; 
+    
+    if (!S_ISDIR(inodeTable[inodeId].type)){ 
+        errno = ENOTDIR; 
+        return SYS_FAIL; 
     }
-
-    currentDirId = inodeId; // Works for ALL cases now!
-    return 0;
+    currentDirId = inodeId;
+    rebuild_path_buffer();
+    return SYS_SUCCESS;
 }

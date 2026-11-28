@@ -13,7 +13,8 @@ To achieve a more authentic hardware experience, mini-linux uses the **QEMU gene
 
 ### The "Ideal Bootloader" Abstraction
 
-On physical hardware, OS code resides on non-volatile storage (a hard drive or flash chip), and writable sections like `.data` must be copied into RAM at boot time. While QEMU offers an option of emulating drives, the goal here was to implement a functional OS rather than model a specific storage pipeline.
+On physical hardware, OS code resides on non-volatile storage (a hard drive or flash chip) and the kernel is copied into RAM at boot time
+(***except for XIP operating systems, where only the writable sections like `.data` must be loaded to RAM). While QEMU offers an option of emulating drives, the goal here was to implement a functional OS rather than model a specific storage pipeline.
 
 Instead, the emulation command serves as an **ideal bootloader**: on every boot (`make run`), the binary is placed directly into RAM at a predefined address.
 
